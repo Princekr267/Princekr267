@@ -1,11 +1,10 @@
 <div align="center">
 
-<img src="./assets/hero.svg" alt="Prince Kumar, full stack developer and DSA enthusiast" width="100%">
+<img src="./assets/hero.svg" alt="Prince Kumar, full stack developer and Technical Head at Hashtag Official Society" width="100%">
 
-<a href="https://www.linkedin.com/in/prince-kumar-27a12b315"><img src="./assets/btn-linkedin.svg" alt="LinkedIn" width="190"></a>
-<a href="https://leetcode.com/Princekr267"><img src="./assets/btn-leetcode.svg" alt="LeetCode" width="190"></a>
-<a href="https://instagram.com/princekrr267"><img src="./assets/btn-instagram.svg" alt="Instagram" width="190"></a>
-<a href="mailto:princekrr267@gmail.com"><img src="./assets/btn-email.svg" alt="Email" width="190"></a>
+<a href="https://www.linkedin.com/in/prince-kumar-27a12b315"><img src="./assets/btn-linkedin.svg" alt="LinkedIn" width="200"></a>
+<a href="https://instagram.com/princekrr267"><img src="./assets/btn-instagram.svg" alt="Instagram" width="200"></a>
+<a href="mailto:princekrr267@gmail.com"><img src="./assets/btn-email.svg" alt="Email" width="200"></a>
 
 </div>
 
@@ -16,18 +15,49 @@
 
 <br>
 
+<img src="./assets/sec-experience.svg" alt="Experience and education" width="100%">
+<img src="./assets/experience.svg" alt="Technical Head at Hashtag Official Society, full-stack intern at Nayoda, technical team member, and B.Tech at JIMS EMTC" width="100%">
+
+<br>
+
 <img src="./assets/sec-stack.svg" alt="Tech arsenal" width="100%">
-<img src="./assets/stack.svg" alt="Languages, frameworks, databases, real-time and DevOps tools I use" width="100%">
+<img src="./assets/stack.svg" alt="Languages, frameworks, databases and tools I use" width="100%">
 
 <br>
 
 <img src="./assets/sec-projects.svg" alt="Featured projects" width="100%">
 
-<a href="https://github.com/Princekr267?tab=repositories"><img src="./assets/proj-chess.svg" alt="next-chess, a Next.js chess app packaged with Docker" width="100%"></a>
+<a href="https://next-chess-liart.vercel.app/"><img src="./assets/proj-chess.svg" alt="next-chess, a full-stack chess platform" width="100%"></a>
 
-<a href="https://github.com/Princekr267?tab=repositories"><img src="./assets/proj-skillsphere.svg" alt="SkillSphere" width="100%"></a>
+<p align="center"><a href="https://next-chess-liart.vercel.app/"><b>Live demo</b></a> &nbsp;|&nbsp; <a href="https://github.com/Princekr267/Next-Chess"><b>Source code</b></a></p>
 
-<a href="https://github.com/Princekr267?tab=repositories"><img src="./assets/proj-hashtag.svg" alt="Hashtag website" width="100%"></a>
+<a href="https://github.com/Princekr267/SkillSphere"><img src="./assets/proj-skillsphere.svg" alt="SkillSphere, a hyperlocal freelance marketplace" width="100%"></a>
+
+<p align="center"><a href="https://github.com/Princekr267/SkillSphere"><b>Source code</b></a></p>
+
+<details>
+<summary><b>What SkillSphere does</b></summary>
+<br>
+
+- **Hyperlocal discovery:** geosearch with `$near` on a MongoDB `2dsphere` index
+- **Bidding and payments:** bids with Razorpay escrow and HMAC verification
+- **Real-time chat:** Socket.IO messaging between clients and freelancers
+- **AI recommendations:** Hugging Face embeddings
+- **Trust and safety:** disputes and an admin console
+- **Scale:** 13 REST API modules, 12 MongoDB models and 20 pages, built in React 19, TypeScript, Node.js and Express
+
+</details>
+
+<a href="https://github.com/Princekr267/hacktivate-2.0"><img src="./assets/proj-hashtag.svg" alt="Hashtag Society websites, including the Hacktivate 2.0 site" width="100%"></a>
+
+<p align="center"><a href="https://github.com/Princekr267/hacktivate-2.0"><b>Hacktivate 2.0 source</b></a> &nbsp;|&nbsp; <a href="https://github.com/Princekr267/hashtag-new"><b>Society website source</b></a></p>
+
+<p align="center"><sub>Also built: <a href="https://wanderlust-r6m1.onrender.com">WanderLust</a> (<a href="https://github.com/Princekr267/wanderLust">source</a>), a MERN property listing platform, and <a href="https://meet-in-virtual.vercel.app/">MeetInVirtual</a> (<a href="https://github.com/Princekr267/MeetinVirtual">source</a>), a WebRTC video conferencing app.</sub></p>
+
+<br>
+
+<img src="./assets/sec-achievements.svg" alt="Achievements" width="100%">
+<img src="./assets/achievements.svg" alt="Top Finalist at TCU Verse, participant at Hack4Delhi and Troubleshoot Ideathon, organising team for Hacktivate 2.0" width="100%">
 
 <br>
 
@@ -37,26 +67,9 @@
 <br>
 
 <img src="./assets/sec-analytics.svg" alt="GitHub analytics" width="100%">
-
-<div align="center">
-
-<img width="49%" src="https://github-readme-stats.vercel.app/api?username=Princekr267&show_icons=true&hide_border=false&border_color=272C34&bg_color=0F1317&title_color=8FD3FE&icon_color=8FD3FE&text_color=E8ECF0&ring_color=8FD3FE&border_radius=20" alt="GitHub stats" />
-<img width="49%" src="https://streak-stats.demolab.com?user=Princekr267&background=0F1317&border=272C34&ring=8FD3FE&fire=BFE6FF&currStreakNum=E8ECF0&sideNums=E8ECF0&currStreakLabel=8FD3FE&sideLabels=8A929B&dates=8A929B&stroke=272C34&border_radius=20" alt="GitHub streak" />
-
-<img width="49%" src="https://github-readme-stats.vercel.app/api/top-langs/?username=Princekr267&layout=compact&hide_border=false&border_color=272C34&bg_color=0F1317&title_color=8FD3FE&text_color=E8ECF0&border_radius=20" alt="Top languages" />
-<img width="49%" src="https://github-readme-activity-graph.vercel.app/graph?username=Princekr267&bg_color=0F1317&color=8FD3FE&line=8FD3FE&point=FFFFFF&area=true&area_color=8FD3FE&hide_border=true&height=180&radius=20" alt="Contribution graph" />
-
-<br><br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Princekr267/Princekr267/output/github-snake-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Princekr267/Princekr267/output/github-snake.svg" />
-  <img alt="Contribution snake" src="https://raw.githubusercontent.com/Princekr267/Princekr267/output/github-snake.svg" width="100%" />
-</picture>
-
-<img src="https://github-profile-trophy.vercel.app/?username=Princekr267&theme=nord&no-frame=true&no-bg=true&row=1&column=7&margin-w=10" alt="GitHub trophies" />
-
-</div>
+<img src="./assets/generated/overview.svg" alt="Total contributions, current streak, longest streak, repositories, stars and top language" width="100%">
+<img src="./assets/generated/languages.svg" alt="Most used languages" width="100%">
+<img src="./assets/generated/heatmap.svg" alt="Contribution calendar for the last year" width="100%">
 
 <br>
 
@@ -69,8 +82,6 @@
 <a href="mailto:princekrr267@gmail.com"><img src="./assets/cta.svg" alt="Open to internships. Email princekrr267@gmail.com" width="100%"></a>
 
 <div align="center">
-
-<img src="https://komarev.com/ghpvc/?username=Princekr267&color=8FD3FE&style=flat-square&label=PROFILE+VIEWS" alt="Profile views" />
 
 <img src="./assets/footer.svg" alt="Thanks for stopping by" width="100%">
 
