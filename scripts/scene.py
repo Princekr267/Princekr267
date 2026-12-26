@@ -200,10 +200,10 @@ MOON = (690, 168)
 LOOP = 1300                     # how far a cloud layer slides before it repeats
 
 
-def _night():
+def _night(top, h):
     """Below the snowfield: near-black air, faint stars and two far-off glows."""
     rng = random.Random(21)
-    o = [f'<path fill="url(#night)" d="M0 {GROUND}h{W}V{HEIGHT}H0Z"/>']
+    o = [f'<path fill="url(#night)" d="M0 {top}h{W}v{h}H0Z"/>']
     for cx, y, rx, ry, col in ((120, 760, 420, 230, "aur2"), (900, 1240, 460, 260, "aur1"), (160, 1620, 420, 220, "aur2")):
         o.append(f'<ellipse cx="{cx}" cy="{y}" rx="{rx}" ry="{ry}" fill="url(#{col})" opacity=".3"/>')
     d = "".join(f"M{round(rng.uniform(6, 994))} {round(rng.uniform(GROUND + 110, HEIGHT - 260))}h.01" for _ in range(45))
@@ -269,17 +269,26 @@ PATH = along(TRAIL)
 FOLDS = [("links", 128, "#141E50", "#3D52A0", 1), ("stack", 372, "#121A47", "#364A94", -1), ("projects", 478, "#0F163E", "#31448A", 1), ("analytics", 250, "#121B49", "#3A4E9A", -1)]
 
 
-def _folds():
-    """Snowy folds of the hillside, one behind each crossing of the trail."""
-    o = []
-    for name, dy, tone, rim, way in FOLDS:
-        y = T[name] + dy
+def hillside(name):
+    """Night air, then the snowy folds of the hill, one behind each crossing of the trail.
+    A fold hides everything under it, so whatever is covered in this slice is left out."""
+    top, h = SLICES[name]
+    o = [_night(top, h)]
+    for fold, dy, tone, rim, way in FOLDS:
+        y = T[fold] + dy
+        if y - 60 > top + h:
+            break
         pts = [(x, y + 20 * math.sin(x / 210 + y) + way * (x - 500) * .035) for x in range(-20, 1060, 106)]
         low = [(x, yy + 9 + 6 * math.sin(x / 97)) for x, yy in pts]
-        line = lambda q: f"M{n(q[0][0])} {n(q[0][1])}{smooth(q)}"
-        o.append(f'<path fill="{rim}" d="{line(pts)}V{HEIGHT}H-20Z"/><path fill="{tone}" d="{line(low)}V{HEIGHT}H-20Z"/>')
+        end = top + h + 2
+        if max(yy for _, yy in low) + 20 < top:
+            o = [f'<path fill="{tone}" d="M0 {top}h{W}v{h}H0Z"/>']
+        else:
+            line = lambda q: f"M{n(q[0][0])} {n(q[0][1])}{smooth(q)}"
+            o.append(f'<path fill="{rim}" d="{line(pts)}L{n(low[-1][0])} {n(low[-1][1] + 8)}{smooth([(x, yy + 8) for x, yy in low[::-1]])}Z"/>'
+                     f'<path fill="{tone}" d="{line(low)}V{max(end, y + 60)}H-20Z"/>')
         side = 960 if way < 0 else 34
-        o += [pine(side + dx, y + 30 + dy2, h, "#0B1232", "#7C93DA") for dx, dy2, h in ((-26, 0, 52), (6, 6, 76))]
+        o += [pine(side + dx, y + 30 + dy2, tall, "#0B1232", "#7C93DA") for dx, dy2, tall in ((-26, 0, 52), (6, 6, 76)) if y + 40 > top]
     return "".join(o)
 
 
@@ -324,7 +333,7 @@ def ribbon(name):
 def _ride():
     """The rider follows the same points as the grooves, at one speed."""
     keys, last = [], 1
-    N = 160
+    N = RUN * 4                                            # one key each quarter second
     for k in range(N + 1):
         i = round(k / N * (len(PATH) - 1))
         a, b = PATH[max(i - 5, 0)], PATH[min(i + 5, len(PATH) - 1)]
@@ -334,7 +343,7 @@ def _ride():
         turn = max(-24, min(24, math.degrees(math.atan2(dy, abs(dx))) * .5)) * way
         x, y = PATH[i]
         size = .7 + .16 * min(1, max(0, y - GROUND - 60) / 400)
-        keys.append(f"{100 * RUN / LAP * k / N:.2f}%{{transform:translate({n(x)}px,{n(y + 3)}px) rotate({n(turn)}deg) scale({size * way:.2f},{size:.2f})}}")
+        keys.append(f"{100 * RUN / LAP * k / N:.6g}%{{transform:translate({n(x)}px,{n(y + 3)}px) rotate({n(turn)}deg) scale({size * way:.2f},{size:.2f})}}")
         last = way
     end = keys[-1].split("{", 1)[1]
     keys.append("100%{" + end)                             # both ends of the path lie outside the page
@@ -349,10 +358,16 @@ def _ride():
 RIDER, RIDE_CSS = _ride()
 
 
+def rides_through(name, x, w):
+    """Whether the rider is ever inside this slice."""
+    top, h = SLICES[name]
+    return any(x - 60 < px < x + w + 60 and top - 20 < py < top + h + 90 for px, py in PATH)
+
+
 def backdrop(name):
     if name == "hero":
         return _sky()
-    return _night() + _folds() + ("" if name == "contributions" else ribbon(name)[0])
+    return hillside(name) + ("" if name == "contributions" else ribbon(name)[0])
 
 
 # ---------------------------------------------------------------- output
@@ -384,6 +399,45 @@ DEFS = {
 CSS = "@media(prefers-reduced-motion:reduce){*{animation:none!important}}"
 
 
+TICK = .05                      # seconds between redraws on a phone
+
+
+def on_phones(css, w):
+    """The same animations at 20 steps a second, for when the image is shown phone-sized.
+
+    Phones redraw a whole SVG for every animated frame. Moving everything on one shared tick
+    cuts that work, and at phone size a step is about a pixel. Larger screens stay smooth.
+    """
+    out = ""
+    for cls, name, secs in re.findall(r"\.(\w+)\{[^{}]*animation:(\w+) ([\d.]+)s", css):
+        secs = float(secs)
+        if cls == "go":                                    # its keys are already a quarter second apart
+            out += f".go{{animation-timing-function:steps({round(.25 / TICK)})}}"
+            continue
+        frames = re.search(r"@keyframes " + name + r"\{((?:[^{}]*\{[^{}]*\})*)\}", css)[1]
+        keys = []
+        for sel, rule in re.findall(r"([^{}]*)\{([^{}]*)\}", frames):
+            keys += [({"from": 0, "to": 100}.get(q) if q in ("from", "to") else float(q[:-1]), rule) for q in sel.split(",")]
+        ticks = [(round(q / 100 * secs / TICK), rule) for q, rule in sorted(keys, key=lambda k: k[0])]
+        total = round(secs / TICK)
+        stops = [t for t, _ in ticks] + [total]
+        steps = [max(1, b - a) for a, b in zip(stops, stops[1:])]
+        body = "".join(f"{t * 100 / total:.7g}%{{{rule};animation-timing-function:steps({k})}}" for (t, rule), k in zip(ticks, steps))
+        out += f"@keyframes {name}{{{body}}}.{cls}{{animation-timing-function:steps({max(1, stops[0] or steps[0])})}}"
+    return f"@media(max-width:{round(w * .6)}px){{{out}}}"
+
+
+def _flat(svg):
+    """Fade fills and strokes themselves: whole-element opacity makes the browser draw an extra layer."""
+    def fix(m):
+        tag = m[0]
+        line, fill = ' stroke="' in tag, ' fill="' in tag and ' fill="none"' not in tag
+        if "class=" in tag or line == fill or "-opacity=" in tag:
+            return tag
+        return tag.replace(' opacity="', ' stroke-opacity="' if line else ' fill-opacity="')
+    return re.sub(r'<(?:path|circle|ellipse|rect) [^>]* opacity="[^>]*>', fix, svg)
+
+
 def render(name, body, label, css="", part=None, defs=""):
     """One slice as a standalone SVG. part=(x, w) cuts it vertically as well."""
     top, h = SLICES[name]
@@ -394,17 +448,21 @@ def render(name, body, label, css="", part=None, defs=""):
         x, w = lo, hi - lo
     inner = backdrop(name) + ("" if name in ("hero", "contributions") else snowfall(name)) + (
         f'<g transform="translate({PLACE[name]} {n(top * (1 - K))}) scale({K})">{body}</g>' if name in PLACE else body)
-    inner += RIDER
-    css += RIDE_CSS + ribbon(name)[1]
+    if rides_through(name, x, w):
+        inner += RIDER
+        css += RIDE_CSS
+    css += ribbon(name)[1]
     clip, wrap = "", ("", "")
     if name in ("hero", "contributions"):
         clip = f'<clipPath id="round"><rect y="{top if name == "hero" else top - 60}" width="{W}" height="{h + 60}" rx="20"/></clipPath>'
         wrap = ('<g clip-path="url(#round)">', "</g>")
+    inner = _flat(inner)
+    css = SNOW_CSS + css
     used = "".join(d for k, d in DEFS.items() if f"url(#{k})" in inner + defs)
     # "none" lets the browser absorb the sub-pixel rounding that would otherwise show as a hairline
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="{x} {top} {w} {h}" '
             f'preserveAspectRatio="none" role="img"><title>{esc(label)}</title><defs>{used}{_glyph_defs(inner)}{clip}{defs}</defs>'
-            f'<style>{CSS}{SNOW_CSS}{css}</style>{wrap[0]}{inner}{wrap[1]}</svg>\n')
+            f'<style>{css}{on_phones(css, w)}{CSS}</style>{wrap[0]}{inner}{wrap[1]}</svg>\n')
 
 
 def esc(s):
