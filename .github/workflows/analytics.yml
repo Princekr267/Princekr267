@@ -2,12 +2,12 @@ name: Update GitHub analytics
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "17 1 * * *"
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - scripts/generate_stats.py
+      - scripts/**
       - .github/workflows/analytics.yml
 
 permissions:
@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Generate analytics images
+      - name: Draw the contribution scene
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_USER: ${{ github.repository_owner }}
@@ -34,5 +34,5 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/generated
-          git diff --cached --quiet || (git commit -m "chore: update analytics images" && git push)
+          git add -A assets/generated
+          git diff --cached --quiet || (git commit -m "chore: update contribution art" && git push)

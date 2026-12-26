@@ -1,113 +1,53 @@
 #!/usr/bin/env python3
 """
-Generates snow-capped analytics SVGs for a GitHub profile README.
+Draws the two data slices of the README into assets/generated:
 
-  assets/generated/overview.svg   contributions, streaks, repos, stars, top language
-  assets/generated/languages.svg  most used languages
-  assets/generated/heatmap.svg    contribution calendar for the last year
+  analytics.svg   total contributions, current streak, longest streak
+  snowfall.svg    the past year as snowdrifts, one per week, that grow once while the page's snow falls
 
-Standard library only. Runs inside a GitHub Action (see .github/workflows/analytics.yml).
-With a GITHUB_TOKEN it uses the official API; without one it falls back to public pages.
+Standard library only. Runs in .github/workflows/analytics.yml with a GITHUB_TOKEN;
+without one it falls back to the public contribution page.
 """
-import os, re, json, math, random, html, datetime as dt, urllib.request, urllib.error
+import datetime as dt
+import glob
+import json
+import os
+import random
+import re
+import urllib.request
+
+from scene import DRIP_CSS, ICE, SLICES, SOFT, TXT, card, drip, n, render, ribbon, smooth, text
+from scene import snowfall as falling
 
 USER = os.environ.get("GH_USER", "Princekr267")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 OUT = os.environ.get("OUT_DIR", "assets/generated")
 UA = {"User-Agent": "profile-analytics-script"}
-
-SANS = "Inter,'Segoe UI',system-ui,-apple-system,Roboto,Helvetica,Arial,sans-serif"
-P1, P2, EDGE = "#15181D", "#0E1115", "#272C34"
-ICE, ICE2, DIM, DIM2, TXT = "#8FD3FE", "#BFE6FF", "#8A929B", "#A5ADB6", "#E8ECF0"
-LANG_COLORS = ["#8FD3FE", "#A99BFF", "#7EE0B5", "#7FA8FF", "#F2D4A0", "#E58FB1", "#6FD6E8"]
-OTHER_COLOR = "#8A929B"
-LEVELS = ["#1A1F26", "#14405C", "#1F6A93", "#4FB3E8", "#BFE6FF"]
+TOP = SLICES["contributions"][0]
 
 
-# ------------------------------------------------------------------ http helpers
+# ---------------------------------------------------------------- data
 def http(url, headers=None, data=None, timeout=30):
     req = urllib.request.Request(url, data=data, headers={**UA, **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
 
 
-def api(path):
-    h = {"Accept": "application/vnd.github+json"}
-    if TOKEN:
-        h["Authorization"] = f"Bearer {TOKEN}"
-    return json.loads(http("https://api.github.com" + path, h))
+GQL = """query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){createdAt
+contributionsCollection(from:$from,to:$to){contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}"""
 
 
-def graphql(query, variables):
-    body = json.dumps({"query": query, "variables": variables}).encode()
+def calendar_graphql(year):
+    end = min(dt.datetime.now(dt.timezone.utc), dt.datetime(year, 12, 31, 23, 59, 59, tzinfo=dt.timezone.utc))
+    body = {"query": GQL, "variables": {"login": USER, "from": f"{year}-01-01T00:00:00Z", "to": end.strftime("%Y-%m-%dT%H:%M:%SZ")}}
     res = json.loads(http("https://api.github.com/graphql",
-                          {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}, body))
+                          {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}, json.dumps(body).encode()))
     if "errors" in res:
         raise RuntimeError(res["errors"])
-    return res["data"]
+    weeks = res["data"]["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
+    return {d["date"]: d["contributionCount"] for w in weeks for d in w["contributionDays"]}
 
 
-# ------------------------------------------------------------------ data: repositories
-def scrape_repos():
-    out, seen, page = [], set(), 1
-    while page <= 6:
-        h = http(f"https://github.com/{USER}?tab=repositories&type=source&page={page}")
-        items = re.split(r'<li[^>]*itemprop="owns"', h)[1:]
-        new = 0
-        for it in items:
-            n = re.search(r'itemprop="name codeRepository"[^>]*>\s*([^<\s]+)', it)
-            if not n or n.group(1) in seen:
-                continue
-            seen.add(n.group(1))
-            lang = re.search(r'itemprop="programmingLanguage">([^<]+)<', it)
-            st = re.search(r'/stargazers"[^>]*>(.*?)</a>', it, re.S)
-            digits = re.sub(r"\D", "", re.sub(r"<[^>]+>", "", st.group(1))) if st else ""
-            out.append(dict(name=n.group(1), stars=int(digits or 0), langs={}, lang=lang.group(1) if lang else None))
-            new += 1
-        if not new:
-            break
-        page += 1
-    return out
-
-
-def load_repos():
-    try:
-        repos, page = [], 1
-        while True:
-            chunk = api(f"/users/{USER}/repos?per_page=100&type=owner&page={page}")
-            repos += chunk
-            if len(chunk) < 100:
-                break
-            page += 1
-        out = []
-        for r in repos:
-            if r.get("fork"):
-                continue
-            try:
-                langs = api(f"/repos/{USER}/{r['name']}/languages")
-            except Exception:
-                langs = {}
-            out.append(dict(name=r["name"], stars=r["stargazers_count"], langs=langs, lang=r.get("language")))
-        return out, "by code size across public repositories"
-    except Exception as e:
-        print("API unavailable, using public pages:", e)
-        return scrape_repos(), "by number of public repositories"
-
-
-def language_totals(repos, mode):
-    tot = {}
-    for r in repos:
-        if r["name"].lower() == USER.lower():
-            continue  # the profile repo itself (README, scripts) would skew the numbers
-        if mode.startswith("by code size") and r["langs"]:
-            for k, v in r["langs"].items():
-                tot[k] = tot.get(k, 0) + v
-        elif r["lang"]:
-            tot[r["lang"]] = tot.get(r["lang"], 0) + 1
-    return tot
-
-
-# ------------------------------------------------------------------ data: contributions
 def calendar_html(year):
     h = http(f"https://github.com/users/{USER}/contributions?from={year}-01-01&to={year}-12-31")
     tips = {}
@@ -116,280 +56,173 @@ def calendar_html(year):
         tips[m.group(1)] = int(c.group(1)) if c else 0
     days = {}
     for m in re.finditer(r"<td[^>]*ContributionCalendar-day[^>]*>", h):
-        tag = m.group(0)
-        d = re.search(r'data-date="([\d-]+)"', tag)
-        i = re.search(r'\bid="([^"]+)"', tag)
+        d = re.search(r'data-date="([\d-]+)"', m.group(0))
+        i = re.search(r'\bid="([^"]+)"', m.group(0))
         if d and i:
             days[d.group(1)] = tips.get(i.group(1), 0)
     return days
 
 
-GQL = """query($login:String!,$from:DateTime!,$to:DateTime!){user(login:$login){
-contributionsCollection(from:$from,to:$to){contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}"""
-
-
-def calendar_graphql(year):
-    now = dt.datetime.utcnow()
-    end = min(now, dt.datetime(year, 12, 31, 23, 59, 59))
-    data = graphql(GQL, {"login": USER, "from": f"{year}-01-01T00:00:00Z", "to": end.strftime("%Y-%m-%dT%H:%M:%SZ")})
-    weeks = data["user"]["contributionsCollection"]["contributionCalendar"]["weeks"]
-    return {d["date"]: d["contributionCount"] for w in weeks for d in w["contributionDays"]}
-
-
-def load_calendar():
-    today = dt.date.today()
-    start = today.year - 10
-    if TOKEN:
-        try:
-            start = int(api(f"/users/{USER}")["created_at"][:4])
-        except Exception:
-            start = today.year - 5
+def load_calendar(today):
+    """Every day back to the first two empty years in a row."""
     days, empty = {}, 0
-    for y in range(today.year, max(start, today.year - 10) - 1, -1):
+    for y in range(today.year, today.year - 11, -1):
         got = None
         if TOKEN:
             try:
                 got = calendar_graphql(y)
             except Exception as e:
-                print("GraphQL failed, using page for", y, e)
+                print("GraphQL failed, using the public page for", y, e)
         if got is None:
             got = calendar_html(y)
         days.update(got)
-        if sum(got.values()) == 0:
-            empty += 1
-            if empty >= 2:
-                break
-        else:
-            empty = 0
-    return {dt.date.fromisoformat(k): v for k, v in days.items() if dt.date.fromisoformat(k) <= today}
+        empty = 0 if sum(got.values()) else empty + 1
+        if empty == 2:
+            break
+    days = {dt.date.fromisoformat(k): v for k, v in days.items()}
+    return {d: v for d, v in days.items() if d <= today}
 
 
 def streaks(days):
-    ds = sorted(days)
-    best, cur, start, best_rng = 0, 0, None, None
-    for d in ds:
-        if days[d] > 0:
-            if cur == 0:
-                start = d
-            cur += 1
-            if cur > best:
-                best, best_rng = cur, (start, d)
+    """((length, first, last) of the current streak, same for the longest)."""
+    runs, run = [], []
+    for d in sorted(days):
+        if days[d]:
+            run = run + [d] if run and (d - run[-1]).days == 1 else [d]
+            if run[0] is run[-1]:
+                runs.append(run)
+            else:
+                runs[-1] = run
         else:
-            cur = 0
-    # current streak: today may still be empty
-    i = len(ds) - 1
-    if i >= 0 and days[ds[i]] == 0:
-        i -= 1
-    end = ds[i] if i >= 0 else None
-    n = 0
-    while i >= 0 and days[ds[i]] > 0:
-        n += 1
-        i -= 1
-    cur_rng = (ds[i + 1], end) if n else None
-    return n, cur_rng, best, best_rng
+            run = []
+    best = max(runs, key=len)
+    last = runs[-1]
+    alive = (max(days) - last[-1]).days <= 1                  # today may still be empty
+    span = lambda r: (len(r), r[0], r[-1])
+    return span(last) if alive else (0, None, None), span(best)
 
 
-# ------------------------------------------------------------------ svg helpers
-def esc(s):
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+# ---------------------------------------------------------------- analytics
+def analytics(stats):
+    y = SLICES["analytics"][0] + 40
+    day = lambda d: f"{d:%b} {d.day}"
+    now, best = stats["current"], stats["longest"]
+    b = [card(24, y, 952, 206, 83, ice=712), drip(712, y + 220, 2)]
+    b.append(f'<path stroke="{ICE}" stroke-opacity=".22" d="M341 {y + 40}v126M659 {y + 40}v126"/>')
+    for cx, big, label, sub in ((182, f"{stats['ever']:,}", "Total contributions", f"{stats['since']:%b %Y} to now"),
+                                (818, str(best[0]), "Longest streak", f"{day(best[1])} to {day(best[2])}")):
+        b.append(text(cx, y + 104, big, 62, 700, TXT, "middle") + text(cx, y + 148, label, 20, 500, TXT, "middle")
+                 + text(cx, y + 173, sub, 17, 400, SOFT, "middle"))
+    # current streak: the ring fills towards the longest one, and a spark keeps circling it
+    cx, cy, r = 500, y + 76, 48
+    b.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="#2A3567" stroke-width="7"/>')
+    if now[0]:
+        share = 100 * min(1, now[0] / best[0])
+        b.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{ICE}" stroke-width="7" stroke-linecap="round" pathLength="100" stroke-dasharray="{share:.1f} 100" transform="rotate(-90 {cx} {cy})"/>')
+    b.append(f'<g class="orbit"><circle cx="{cx}" cy="{cy}" r="{r + 8}" fill="none"/><path fill="none" stroke="url(#trail)" stroke-width="3" stroke-linecap="round" d="M{cx - r} {cy}a{r} {r} 0 0 1 {r} -{r}"/><circle cx="{cx}" cy="{cy - r}" r="3.6" fill="#fff"/></g>')
+    b.append(f'<circle cx="{cx}" cy="{cy - r}" r="15" fill="#131A38"/><g class="flame"><path fill="{ICE}" d="M{cx + 1} {cy - r - 14}c.5 6 7 9 7 16a8 8 0 0 1 -16 0c0 -4 2 -6 3.5 -8c.8 3 1.8 4 3 4c1.2 -4 -.5 -8 2.5 -12Z"/><path fill="#fff" d="M{cx} {cy - r - 1}c2 2.5 3.5 4 3.5 6a3.5 3.5 0 0 1 -7 0c0 -2 1.5 -3.5 3.5 -6Z"/></g>')
+    b.append(text(cx, cy + 16, str(now[0]), 44, 700, TXT, "middle") + text(cx, y + 153, "Current streak", 20, 500, ICE, "middle")
+             + text(cx, y + 177, f"{day(now[1])} to {day(now[2])}" if now[0] else "No active streak", 17, 400, SOFT, "middle"))
+    css = (f"@keyframes orbit{{to{{transform:rotate(360deg)}}}}.orbit{{transform-origin:{cx}px {cy}px;animation:orbit 6s linear infinite}}"
+           f"@keyframes flame{{0%,100%{{transform:none}}30%{{transform:scale(.93,1.1) rotate(-3deg)}}65%{{transform:scale(1.05,.94) rotate(3deg)}}}}.flame{{transform-origin:{cx}px {cy - r + 9}px;animation:flame 1.6s ease-in-out infinite}}" + DRIP_CSS)
+    trail = '<linearGradient id="trail" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#8FD3FE" stop-opacity="0"/><stop offset="1" stop-color="#fff"/></linearGradient>'
+    return render("analytics", "".join(b), "GitHub analytics", css, defs=trail)
 
 
-def fmt(d):
-    return f"{d:%b} {d.day}"
-
-
-def defs():
-    return (f'<linearGradient id="pan" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{P1}"/>'
-            f'<stop offset="1" stop-color="{P2}"/></linearGradient>'
-            '<linearGradient id="snowg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/>'
-            '<stop offset="1" stop-color="#CFE3F1"/></linearGradient>'
-            '<filter id="b3" x="-5%" y="-400%" width="110%" height="900%"><feGaussianBlur stdDeviation="3"/></filter>')
-
-
-def snowcap(x, y, w, rng, pad=20):
-    x0, x1 = x + pad, x + w - pad
-    segs, cx = [], x0
-    while cx < x1 - 4:
-        st = min(rng.uniform(14, 34), x1 - cx)
-        hu = rng.uniform(5, 9) if rng.random() < .28 else rng.uniform(1.8, 4)
-        hd = rng.uniform(5, 9) if rng.random() < .16 else rng.uniform(.4, 2)
-        segs.append((cx, cx + st, hu, hd))
-        cx += st
-    bu, bd = y + 3.5, y + 6.5
-    d = f"M{x0:.1f},{bu + 1:.1f}"
-    for a, b, hu, hd in segs:
-        d += f" Q{(a + b) / 2:.1f},{bu - hu * 2:.1f} {b:.1f},{bu:.1f}"
-    d += f" L{x1:.1f},{bd:.1f}"
-    for a, b, hu, hd in reversed(segs):
-        d += f" Q{(a + b) / 2:.1f},{bd + hd * 2:.1f} {a:.1f},{bd:.1f}"
-    d += " Z"
-    out = [f'<path d="{d}" fill="#fff" opacity=".28" filter="url(#b3)"/>', f'<path d="{d}" fill="url(#snowg)"/>']
-    for _ in range(int(w / 11)):
-        px = x + w * (rng.random() ** .6)
-        py = y + 9 + abs(rng.gauss(0, 9))
-        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{rng.choice([.5, .7, .9, 1.2])}" fill="#fff" '
-                   f'opacity="{max(.12, .85 - (py - y) / 38):.2f}"/>')
-    for _ in range(int(w / 9)):
-        px = x + w - abs(rng.gauss(0, 60)) - 4
-        py = y + 6 + abs(rng.gauss(0, 18))
-        out.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="{rng.choice([.5, .7, 1])}" fill="#fff" '
-                   f'opacity="{max(.1, .8 - (py - y) / 40):.2f}"/>')
-    return "".join(out)
-
-
-def card(x, y, w, h, rng, r=22):
-    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="url(#pan)" stroke="{EDGE}"/>'
-            + snowcap(x, y, w, rng, pad=r))
-
-
-def svg(W, H, body, css, title, extra_defs=""):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" '
-            f'aria-label="{esc(title)}"><defs>{defs()}{extra_defs}</defs>'
-            f'<style>@media (prefers-reduced-motion: reduce){{*{{animation:none!important}}}}{css}</style>{body}</svg>')
-
-
-def write(name, content):
-    os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
-        f.write(content)
-
-
-# ------------------------------------------------------------------ overview
-def overview(total, first, cur, cur_rng, best, best_rng, n_repos, stars, top_lang):
-    W, H = 1000, 300
-    rng = random.Random(7)
-    pct = min(1.0, cur / best) if best else 0
-    css = (f"@keyframes ring{{from{{stroke-dashoffset:100}}to{{stroke-dashoffset:{100 - pct * 100:.1f}}}}}"
-           ".arc{animation:ring 1.6s ease-out both}"
-           "@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}"
-           ".r1{animation:rise .8s ease-out both}.r2{animation:rise .8s ease-out .15s both}.r3{animation:rise .8s ease-out .3s both}")
-    b = [card(2, 14, 996, 272, rng)]
-    b.append(f'<line x1="335" y1="58" x2="335" y2="216" stroke="{EDGE}"/><line x1="665" y1="58" x2="665" y2="216" stroke="{EDGE}"/>')
-    # col 1
-    sub1 = f"{first:%b %Y} - Present" if first else ""
-    b.append(f'<g class="r1"><text x="170" y="134" text-anchor="middle" font-family="{SANS}" font-size="56" font-weight="700" fill="{TXT}">{total:,}</text>'
-             f'<text x="170" y="186" text-anchor="middle" font-family="{SANS}" font-size="15" fill="{DIM2}">Total contributions</text>'
-             f'<text x="170" y="207" text-anchor="middle" font-family="{SANS}" font-size="13" fill="{DIM}">{esc(sub1)}</text></g>')
-    # col 2 ring
-    cx, cy, r = 500, 112, 52
-    rng_txt = f"{fmt(cur_rng[0])} - {fmt(cur_rng[1])}" if cur_rng else "No active streak"
-    b.append(f'<g class="r2"><circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{EDGE}" stroke-width="8"/>')
-    if cur:
-        b.append(f'<circle class="arc" cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{ICE}" stroke-width="8" stroke-linecap="round" '
-                 f'pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" transform="rotate(-90 {cx} {cy})"/>')
-    b.append(f'<circle cx="{cx}" cy="{cy - r}" r="12" fill="#13161B"/>'
-             f'<path transform="translate({cx},{cy - r + 1}) scale(.95)" d="M0.5,-10 C1,-5 6,-3 6,3 C6,7 3.5,10 0,10 C-3.5,10 -6,7 -6,3 C-6,0 -4.5,-2 -3,-3.5 C-2.5,-1 -1.5,0 -0.5,0 C0.5,-3 -0.5,-6 0.5,-10Z" fill="{ICE}"/>')
-    b.append(f'<text x="{cx}" y="{cy + 15}" text-anchor="middle" font-family="{SANS}" font-size="44" font-weight="700" fill="{TXT}">{cur}</text>'
-             f'<text x="{cx}" y="186" text-anchor="middle" font-family="{SANS}" font-size="15" font-weight="600" fill="{ICE}">Current streak</text>'
-             f'<text x="{cx}" y="207" text-anchor="middle" font-family="{SANS}" font-size="13" fill="{DIM}">{esc(rng_txt)}</text></g>')
-    # col 3
-    sub3 = f"{fmt(best_rng[0])} - {fmt(best_rng[1])}" if best_rng else ""
-    b.append(f'<g class="r3"><text x="830" y="134" text-anchor="middle" font-family="{SANS}" font-size="56" font-weight="700" fill="{TXT}">{best}</text>'
-             f'<text x="830" y="186" text-anchor="middle" font-family="{SANS}" font-size="15" fill="{DIM2}">Longest streak</text>'
-             f'<text x="830" y="207" text-anchor="middle" font-family="{SANS}" font-size="13" fill="{DIM}">{esc(sub3)}</text></g>')
-    b.append(f'<line x1="40" y1="228" x2="960" y2="228" stroke="{EDGE}"/>')
-    for x, big, small in [(170, str(n_repos), "public repositories"), (500, str(stars), "stars earned"), (830, top_lang or "-", "most used language")]:
-        b.append(f'<text x="{x}" y="263" text-anchor="middle" font-family="{SANS}"><tspan font-size="22" font-weight="700" fill="{ICE}">{esc(big)}</tspan>'
-                 f'<tspan dx="8" font-size="15" fill="{DIM2}">{small}</tspan></text>')
-    write("overview.svg", svg(W, H, "".join(b), css, "GitHub contribution overview"))
-
-
-# ------------------------------------------------------------------ languages
-def languages(tot, mode):
-    W, H = 1000, 216
-    rng = random.Random(8)
-    items = sorted(tot.items(), key=lambda kv: -kv[1])
-    top, rest = items[:7], sum(v for _, v in items[7:])
-    if rest:
-        top.append(("Other", rest))
-    s = sum(v for _, v in top) or 1
-    b = [card(2, 14, 996, 192, rng)]
-    b.append(f'<text x="40" y="58" font-family="{SANS}" font-size="17" font-weight="600" fill="{TXT}">Most used languages</text>')
-    b.append(f'<text x="960" y="58" text-anchor="end" font-family="{SANS}" font-size="13" fill="{DIM}">{mode}</text>')
-    x0, bw = 40, 920
-    clip = ('<clipPath id="bar"><rect x="40" y="78" width="920" height="16" rx="8"><animate attributeName="width" from="0" to="920" '
-            'dur="1.4s" fill="freeze"/></rect></clipPath>')
-    segs, x = [], x0
-    for i, (name, v) in enumerate(top):
-        w = bw * v / s
-        col = OTHER_COLOR if name == "Other" else LANG_COLORS[i % len(LANG_COLORS)]
-        segs.append(f'<rect x="{x:.1f}" y="78" width="{max(w - 3, 2):.1f}" height="16" fill="{col}"/>')
-        x += w
-    b.append(f'<rect x="40" y="78" width="920" height="16" rx="8" fill="{EDGE}"/>')
-    b.append('<g clip-path="url(#bar)">' + "".join(segs) + "</g>")
-    for i, (name, v) in enumerate(top):
-        col = OTHER_COLOR if name == "Other" else LANG_COLORS[i % len(LANG_COLORS)]
-        cx = 40 + (i % 4) * 230
-        cy = 134 + (i // 4) * 38
-        b.append(f'<circle cx="{cx + 5}" cy="{cy - 5}" r="5" fill="{col}"/>'
-                 f'<text x="{cx + 18}" y="{cy}" font-family="{SANS}" font-size="15"><tspan fill="{TXT}">{esc(name)}</tspan>'
-                 f'<tspan dx="8" fill="{DIM}">{100 * v / s:.1f}%</tspan></text>')
-    write("languages.svg", svg(W, H, "".join(b), "", "Most used languages", clip))
-
-
-# ------------------------------------------------------------------ heatmap
-def heatmap(days):
-    today = dt.date.today()
+# ---------------------------------------------------------------- contributions
+def weekly(days, today):
+    """(first day, total) for the last 53 weeks, Sunday first like GitHub."""
     sunday = today - dt.timedelta(days=(today.weekday() + 1) % 7)
-    start = sunday - dt.timedelta(weeks=52)
-    cols = [[start + dt.timedelta(weeks=c, days=r) for r in range(7)] for c in range(53)]
-    vals = [days.get(d, 0) for col in cols for d in col if d <= today]
-    mx, total = max(vals + [1]), sum(vals)
-    W, H, pitch, cell = 1000, 252, 16, 13
-    x0, y0 = 92, 92
-    rng = random.Random(9)
-    css = ("@keyframes wk{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}.wk{animation:wk .5s ease-out both}"
-           "@keyframes sweep{0%{transform:translateX(0)}70%,100%{transform:translateX(1150px)}}.sweep{animation:sweep 9s linear 1.5s infinite}")
-    b = [card(2, 14, 996, 228, rng)]
-    b.append(f'<text x="40" y="58" font-family="{SANS}" font-size="17" font-weight="600" fill="{TXT}">{total:,} contributions in the last year</text>')
-    lx = 740
-    b.append(f'<text x="{lx}" y="58" font-family="{SANS}" font-size="12" fill="{DIM}">Less</text>')
-    for i, c in enumerate(LEVELS):
-        b.append(f'<rect x="{lx + 34 + i * 17}" y="47" width="13" height="13" rx="3" fill="{c}"/>')
-    b.append(f'<text x="{lx + 34 + 5 * 17 + 4}" y="58" font-family="{SANS}" font-size="12" fill="{DIM}">More</text>')
-    last_m = None
-    for ci, col in enumerate(cols):
-        for d in col:
-            if d.day == 1 and d <= today and (last_m != d.month):
-                if ci < 51:
-                    b.append(f'<text x="{x0 + ci * pitch}" y="{y0 - 10}" font-family="{SANS}" font-size="12" fill="{DIM}">{d:%b}</text>')
-                last_m = d.month
-    for r, name in [(1, "Mon"), (3, "Wed"), (5, "Fri")]:
-        b.append(f'<text x="40" y="{y0 + r * pitch + 11}" font-family="{SANS}" font-size="11" fill="{DIM}">{name}</text>')
-    for ci, col in enumerate(cols):
-        cells = []
-        for r, d in enumerate(col):
-            if d > today:
-                continue
-            n = days.get(d, 0)
-            lvl = 0 if n == 0 else min(4, max(1, math.ceil(4 * n / mx)))
-            cells.append(f'<rect x="{x0 + ci * pitch}" y="{y0 + r * pitch}" width="{cell}" height="{cell}" rx="3" fill="{LEVELS[lvl]}"/>')
-        b.append(f'<g class="wk" style="animation-delay:{ci * 0.018:.2f}s">{"".join(cells)}</g>')
-    gh = 7 * pitch
-    sw = ('<linearGradient id="sw" x1="0" x2="1"><stop offset="0" stop-color="#BFE6FF" stop-opacity="0"/>'
-          '<stop offset=".5" stop-color="#BFE6FF" stop-opacity=".28"/><stop offset="1" stop-color="#BFE6FF" stop-opacity="0"/></linearGradient>'
-          f'<clipPath id="gridclip"><rect x="{x0 - 4}" y="{y0 - 4}" width="{53 * pitch + 8}" height="{gh + 4}" rx="8"/></clipPath>')
-    b.append(f'<g clip-path="url(#gridclip)"><rect class="sweep" x="-200" y="{y0 - 4}" width="200" height="{gh + 4}" fill="url(#sw)"/></g>')
-    write("heatmap.svg", svg(W, H, "".join(b), css, f"{total} contributions in the last year", sw))
+    starts = [sunday - dt.timedelta(weeks=w) for w in range(52, -1, -1)]
+    return [(s, sum(days.get(s + dt.timedelta(days=i), 0) for i in range(7))) for s in starts]
 
 
-# ------------------------------------------------------------------ main
+COLUMN, TALLEST = 16, 285                 # px per week, depth of the busiest week
+BUILD = 35                                  # seconds the drifts take to grow; they do it once and stay
+
+
+def snowfall(days, stats, today):
+    """The page's snow settles here: each week's drift grows, once, to the depth of its contributions."""
+    rng = random.Random(7)
+    weeks = weekly(days, today)
+    busiest = max(v for _, v in weeks) or 1
+    left, ground = 460 - 53 * COLUMN / 2, TOP + 496
+    # a gentle root, so one huge week does not bury the shape of all the others
+    depth = [TALLEST * (v / busiest) ** .75 for _, v in weeks]
+    xs = [left + (i + .5) * COLUMN for i in range(53)]
+
+    # a shoulder either side of each week's middle keeps weeks readable but still soft
+    crest = [(-20, ground), (left - 22, ground - 1)]
+    for i, h in enumerate(depth):
+        prev = depth[i - 1] if i else 0
+        crest += [(xs[i] - COLUMN / 2, ground - min(h, prev) - abs(h - prev) * .36), (xs[i], ground - h)]
+    crest += [(xs[-1] + COLUMN / 2, ground - depth[-1] * .45), (xs[-1] + 26, ground - 1), (1020, ground)]
+    line = f"M{n(crest[0][0])} {n(crest[0][1])}{smooth(crest)}"
+    # cel shading: the same drift again, lower and to the right, in the shadow colour
+    low = [(x + 5, ground - (ground - y) * .74 + 4) for x, y in crest]
+    shadow = f"M{n(low[0][0])} {n(low[0][1])}{smooth(low)}"
+    drift = (f'<g class="grow"><path fill="#F3F7FF" d="{line}V{ground + 8}H-20Z"/><path fill="url(#pile)" d="{shadow}V{ground + 8}H-15Z"/></g>')
+    css = (f"@keyframes grow{{from{{transform:scaleY(.04)}}to{{transform:none}}}}.grow{{transform-origin:0 {ground}px;animation:grow {BUILD}s linear 1 both}}"
+                      "@keyframes win{0%,100%{opacity:.7}50%{opacity:.4}}.win{animation:win 6s ease-in-out infinite}"
+           f"@keyframes gt{{0%,70%,100%{{opacity:0}}85%{{opacity:1}}}}.gt{{animation:gt 5s ease-in-out infinite;opacity:0}}")
+
+    # far behind the drifts: a village as flat shadows in the haze
+    def shadows(base, tone, houses, trees):
+        d = "".join(f"M{x} {base + 40}V{base - h}h-5L{n(x + w / 2)} {n(base - h - w * .42)}L{x + w + 5} {base - h}h-5V{base + 40}ZM{n(x + w * .7)} {base - h}v{n(-w * .36)}h7v{n(w * .36)}Z" for x, w, h in houses)
+        for x, h in trees:
+            for k, half in ((0, .24), (.24, .19), (.48, .13)):
+                d += f"M{n(x - h * half)} {n(base - h * k)}L{x} {n(base - h * min(1, k + .56))}L{n(x + h * half)} {n(base - h * k)}Z"
+        return f'<path fill="{tone}" d="{d}"/>'
+    far, near = ground - 150, ground - 92
+    village = (f'<path fill="#17215A" d="M0 {far + 4}C130 {far - 18} 260 {far + 8} 420 {far - 4}S720 {far - 22} 1000 {far + 2}V{ground}H0Z"/>'
+               + shadows(far, "#17215A", [(148, 44, 24), (206, 36, 20), (470, 46, 26), (532, 38, 20), (756, 42, 26), (812, 46, 22)],
+                         [(30, 54), (58, 40), (112, 48), (300, 58), (326, 42), (430, 46), (620, 56), (646, 40), (700, 48), (900, 58), (930, 42)])
+               + f'<path fill="#0F1740" d="M0 {near - 6}C200 {near - 24} 330 {near + 8} 520 {near - 6}S820 {near - 20} 1000 {near - 2}V{ground}H0Z"/>'
+               + shadows(near, "#0F1740", [(66, 56, 32), (366, 60, 34), (668, 58, 34), (872, 54, 30)],
+                         [(12, 78), (44, 56), (160, 72), (194, 54), (262, 84), (460, 66), (490, 86), (588, 60), (760, 80), (792, 58), (958, 84), (986, 60)]))
+    panes = "".join(f"M{x} {y}h5v6h-5Z" for x, y in ((82, near - 20), (100, near - 20), (386, near - 22), (402, near - 22), (690, near - 21), (890, near - 18), (166, far - 14), (488, far - 16), (772, far - 15), (830, far - 13)))
+    village += f'<path class="win" fill="#FFCF87" opacity=".7" d="{panes}"/>'
+
+    tall = [i for i, h in enumerate(depth) if h > 40]
+    glints = "".join(f'<path class="gt" style="animation-delay:{BUILD + rng.uniform(0, 5):.1f}s" fill="#fff" transform="translate({n(xs[i])} {n(ground - depth[i] - 1)})" d="M0 -10L1.6 -1.6L10 0L1.6 1.6L0 10L-1.6 1.6L-10 0L-1.6 -1.6Z"/>'
+                     for i in rng.sample(tall, min(6, len(tall))))
+    land = f'<path fill="url(#snow2)" d="M0 {ground - 2}C160 {ground - 9} 300 {ground + 3} 470 {ground - 3}S800 {ground - 8} 1000 {ground - 2}V{TOP + 560}H0Z"/>'
+    last, months = weeks[0][0].month, ""
+    for i, (s, _) in enumerate(weeks):
+        if s.month != last:
+            last = s.month
+            months += text(left + i * COLUMN, ground + 34, f"{s:%b}", 18, 700, "#25336E")
+    head = text(40, TOP + 58, "Snow settles on every week I worked. Deeper is busier.", 25, 500)
+    defs = (f'<linearGradient id="pile" gradientUnits="userSpaceOnUse" x1="0" y1="{ground - TALLEST}" x2="0" y2="{ground}"><stop offset="0" stop-color="#D3E0FF"/><stop offset="1" stop-color="#9DB6F0"/></linearGradient>'
+            '<linearGradient id="lift" x2="0" y2="1"><stop offset="0" stop-color="#2A3F92" stop-opacity="0"/><stop offset="1" stop-color="#4A5DB4" stop-opacity=".6"/></linearGradient>')
+    glow = f'<path fill="url(#lift)" d="M0 {ground - 330}h1000v330h-1000Z"/>'
+    # the falling snow is drawn between village and drifts, so every flake ends its fall behind a crest
+    return render("contributions", glow + village + ribbon("contributions")[0] + falling("contributions") + drift + glints + land + months + head,
+                  f"{stats['total']} contributions in the past year, drawn as snowdrifts, one for each week", css, defs=defs)
+
+
+# ---------------------------------------------------------------- main
 def main():
-    repos, mode = load_repos()
-    days = load_calendar()
-    if not days:
-        raise SystemExit("No contribution data found; leaving existing images untouched.")
-    nz = [d for d, v in days.items() if v > 0]
-    first = min(nz) if nz else None
-    total = sum(days.values())
-    cur, cur_rng, best, best_rng = streaks(days)
-    tot = language_totals(repos, mode)
-    top_lang = max(tot, key=tot.get) if tot else None
-    stars = sum(r["stars"] for r in repos)
-    overview(total, first, cur, cur_rng, best, best_rng, len(repos), stars, top_lang)
-    languages(tot, mode)
-    heatmap(days)
-    print(f"user={USER} total={total} current={cur} longest={best} repos={len(repos)} stars={stars} top={top_lang} mode={mode}")
+    today = dt.datetime.now(dt.timezone.utc).date()
+    days = load_calendar(today)
+    if not sum(days.values()):
+        raise SystemExit("No contribution data found; leaving the existing images untouched.")
+    year = {d: v for d, v in days.items() if d > today - dt.timedelta(days=365)}
+    current, longest = streaks(days)
+    stats = dict(total=sum(year.values()), ever=sum(days.values()), since=min(d for d, v in days.items() if v), current=current, longest=longest)
+    draw(year, stats, today)
+    print(USER, stats)
+
+
+def draw(days, stats, today):
+    os.makedirs(OUT, exist_ok=True)
+    made = {"analytics.svg": analytics(stats), "snowfall.svg": snowfall(days, stats, today)}
+    for old in glob.glob(os.path.join(OUT, "*.svg")):      # this folder only ever holds what is drawn here
+        if os.path.basename(old) not in made:
+            os.remove(old)
+    for name, svg in made.items():
+        with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
+            f.write(svg)
 
 
 if __name__ == "__main__":
